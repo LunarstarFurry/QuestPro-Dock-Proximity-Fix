@@ -1,4 +1,4 @@
-# Quest Pro Dock Prox Fix
+# Quest Pro Dock Proximity Fix
 
 An Xposed / Vector module for the Meta Quest Pro (`seacliff`) that re-enables the real proximity sensor and triggers fast sleep while the headset is charging on the dock—fixing Singularity's `prox_close` keeping the display awake on the dock.
 
