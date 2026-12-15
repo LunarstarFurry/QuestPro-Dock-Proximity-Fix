@@ -16,7 +16,7 @@ The module hooks `VrPowerManagerService` inside `system_server` (`system` scope)
 1. **Re-enables the real proximity sensor on dock**: When `onDockstateChanged()` transitions to `DOCKED` while `VirtualProxState=CLOSE`, it dispatches `com.oculus.vrpowermanager.automation_disable` so the headset properly transitions to `HEADSET_UNMOUNTED`.
 2. **Blocks `prox_close` while docked**: Intercepts external `com.oculus.vrpowermanager.prox_close` broadcasts while `mDocked == true` and remembers to restore it on undock.
 3. **Fast-sleep on dock (`5s`)**: Shortens only the single pending `MSG_AUTOSLEEP_TIMER_EXPIRED` message on `VrPowerManagerService`'s `mMainHandler` to **5 seconds** while docked, without modifying your Quest **Auto-Sleep Headset** setting.
-4. **Undock debounce (`3s`)**: Waits **3 seconds** before restoring `VirtualProxState=CLOSE` (`prox_close`) on undock (canceling if it re-docks), so brief dock contact flickers never wake the headset from `STANDBY`.
+4. **Mount-gated restore on undock**: Does **not** blindly send `prox_close` when undocked—keeps the real proximity sensor active until `onMountStateChanged(true)` confirms you actually put the headset on while undocked. That way, dock power outages, unplugged docks, or brief dock contact flickers never wake the headset from `STANDBY` or drain the battery.
 
 ## Safety
 

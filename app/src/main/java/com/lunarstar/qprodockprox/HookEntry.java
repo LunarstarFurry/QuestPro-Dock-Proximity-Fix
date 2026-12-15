@@ -16,13 +16,11 @@ public class HookEntry implements IXposedHookLoadPackage {
     private static final String ACTION_PROX_CLOSE = "com.oculus.vrpowermanager.prox_close";
     private static final String ACTION_AUTOMATION_DISABLE = "com.oculus.vrpowermanager.automation_disable";
     private static final long DOCK_FAST_SLEEP_MS = 5000L;
-    private static final long UNDOCK_DEBOUNCE_MS = 3000L;
 
     private static volatile Object sReceiver = null;
     private static volatile boolean sRestoreProxOnUndock = false;
     private static volatile boolean sInternalDispatch = false;
     private static volatile int sMsgAutosleepExpired = 4;
-    private static volatile Runnable sPendingUndockRestore = null;
     private static volatile Runnable sPendingFastSleep = null;
 
     private static void log(String msg) {
@@ -123,14 +121,49 @@ public class HookEntry implements IXposedHookLoadPackage {
             log("Warning: DockstateNotifier classes not found");
         }
 
+        // 4. Restore prox_close only when the headset is actually mounted (worn) while undocked
+        XposedHelpers.findAndHookMethod(vrpmCls, "onMountStateChanged",
+                boolean.class, new XC_MethodHook() {
+                    @Override
+                    protected void afterHookedMethod(MethodHookParam param) throws Throwable {
+                        boolean mounted = (Boolean) param.args[0];
+                        if (!mounted || !sRestoreProxOnUndock || sInternalDispatch) {
+                            return;
+                        }
+                        final Object vrpm = param.thisObject;
+                        boolean docked = XposedHelpers.getBooleanField(vrpm, "mDocked");
+                        if (docked) {
+                            return;
+                        }
+                        Handler handler = (Handler) XposedHelpers.getObjectField(vrpm, "mMainHandler");
+                        if (handler == null) {
+                            return;
+                        }
+                        handler.post(() -> {
+                            try {
+                                if (!sRestoreProxOnUndock || XposedHelpers.getBooleanField(vrpm, "mDocked")) {
+                                    return;
+                                }
+                                Object receiver = sReceiver;
+                                Context ctx = getVrpmContext(vrpm);
+                                if (receiver == null || ctx == null) {
+                                    return;
+                                }
+                                sRestoreProxOnUndock = false;
+                                log("Headset mounted while undocked -> restoring VirtualProxState=CLOSE (prox_close)");
+                                dispatchInternal(receiver, ctx, ACTION_PROX_CLOSE);
+                            } catch (Throwable t) {
+                                log("Error restoring prox_close on mount: " + t.getMessage());
+                            }
+                        });
+                    }
+                });
+        log("Successfully hooked VrPowerManagerService.onMountStateChanged(boolean)");
+
         log("All QProDockProx hooks installed!");
     }
 
     private static void handleDockTransition(Object vrpm, Handler handler, boolean docked) {
-        if (sPendingUndockRestore != null) {
-            handler.removeCallbacks(sPendingUndockRestore);
-            sPendingUndockRestore = null;
-        }
         if (sPendingFastSleep != null) {
             handler.removeCallbacks(sPendingFastSleep);
             sPendingFastSleep = null;
@@ -152,7 +185,7 @@ public class HookEntry implements IXposedHookLoadPackage {
                 }
             }
 
-            // Shorten the 5-minute AutoSleepTime timer while docked (after state machine settles)
+            // Shorten the AutoSleepTime timer while docked (after state machine settles)
             Runnable fastSleep = () -> {
                 sPendingFastSleep = null;
                 try {
@@ -170,28 +203,7 @@ public class HookEntry implements IXposedHookLoadPackage {
             handler.postDelayed(fastSleep, 250L);
         } else {
             if (sRestoreProxOnUndock) {
-                log("Headset undocked -> scheduling prox_close restore in " + UNDOCK_DEBOUNCE_MS + "ms (debounce)");
-                Runnable restore = () -> {
-                    sPendingUndockRestore = null;
-                    try {
-                        boolean stillDocked = XposedHelpers.getBooleanField(vrpm, "mDocked");
-                        if (stillDocked || !sRestoreProxOnUndock) {
-                            return;
-                        }
-                        Object receiver = sReceiver;
-                        Context ctx = getVrpmContext(vrpm);
-                        if (receiver == null || ctx == null) {
-                            return;
-                        }
-                        sRestoreProxOnUndock = false;
-                        log("Headset undocked (debounced) -> restoring VirtualProxState=CLOSE (prox_close)");
-                        dispatchInternal(receiver, ctx, ACTION_PROX_CLOSE);
-                    } catch (Throwable t) {
-                        log("Error restoring prox_close: " + t.getMessage());
-                    }
-                };
-                sPendingUndockRestore = restore;
-                handler.postDelayed(restore, UNDOCK_DEBOUNCE_MS);
+                log("Headset undocked -> keeping real prox sensor active until headset is actually mounted");
             }
         }
     }
