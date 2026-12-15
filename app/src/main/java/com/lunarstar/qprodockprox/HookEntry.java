@@ -85,12 +85,10 @@ public class HookEntry implements IXposedHookLoadPackage {
                         boolean docked = XposedHelpers.getBooleanField(vrpm, "mDocked");
 
                         if (ACTION_PROX_CLOSE.equals(action)) {
-                            if (docked) {
+                            if (docked || sRestoreProxOnUndock) {
                                 sRestoreProxOnUndock = true;
-                                log("Blocked prox_close while docked (will restore on undock)");
+                                log("Blocked prox_close (" + (docked ? "docked" : "waiting for real mount") + ")");
                                 param.setResult(null);
-                            } else {
-                                sRestoreProxOnUndock = false;
                             }
                         } else if (ACTION_AUTOMATION_DISABLE.equals(action)) {
                             // External automation_disable (e.g. user turned off Singularity toggle)
